@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	_ "modernc.org/sqlite"
 )
@@ -20,16 +21,51 @@ var schemaV1 string
 var migrations = []string{schemaV1}
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	lock *os.File
 }
 
 // Open creates the data folder if needed, opens the database inside it and
-// brings its tables up to date.
+// brings its tables up to date. Only one process can have it open at a time.
 func Open(dataDir string) (*Store, error) {
 	// Owner-only: this folder will also hold secrets.
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data folder: %w", err)
 	}
+	lock, err := lockFolder(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	db, err := openDB(dataDir)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return &Store{db: db, lock: lock}, nil
+}
+
+func (s *Store) Close() error {
+	err := s.db.Close()
+	s.lock.Close()
+	return err
+}
+
+// lockFolder stops a second simpaas from using the same data folder, where it
+// would treat the first one's running job as interrupted. The system releases
+// the lock when the process ends, even after a crash.
+func lockFolder(dataDir string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(dataDir, "simpaas.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock data folder %s (is simpaas already running?): %w", dataDir, err)
+	}
+	return f, nil
+}
+
+func openDB(dataDir string) (*sql.DB, error) {
 	path, err := filepath.Abs(filepath.Join(dataDir, "simpaas.db"))
 	if err != nil {
 		return nil, fmt.Errorf("locate database: %w", err)
@@ -50,10 +86,8 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return db, nil
 }
-
-func (s *Store) Close() error { return s.db.Close() }
 
 func migrate(db *sql.DB) error {
 	var version int

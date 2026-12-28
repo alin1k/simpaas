@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"simpaas/internal/jobs"
 	"simpaas/internal/store"
 )
 
@@ -37,7 +39,14 @@ func serve(args []string) error {
 	defer db.Close()
 
 	log.Printf("simpaas ready, state in %s", *dataDir)
-	<-ctx.Done()
+	if err := jobs.NewRunner(db, runDeploy).Run(ctx); err != nil {
+		return err
+	}
 	log.Print("stopping")
 	return nil
+}
+
+// runDeploy is a placeholder until the Docker part exists.
+func runDeploy(ctx context.Context, job *store.Job) error {
+	return errors.New("deploying is not built yet")
 }

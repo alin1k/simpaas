@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,5 +104,25 @@ func TestSchemaRules(t *testing.T) {
 				t.Fatal("should be refused")
 			}
 		})
+	}
+}
+
+func TestRefusesSecondProcess(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if second, err := Open(dir); err == nil {
+		second.Close()
+		t.Fatal("opened the same data folder twice")
+	}
+}
+
+func TestQueueDeployForMissingApp(t *testing.T) {
+	s := openTest(t)
+	if _, err := s.QueueDeploy("missing", "x:1"); !errors.Is(err, ErrAppNotFound) {
+		t.Fatalf("got %v, want ErrAppNotFound", err)
 	}
 }

@@ -2,7 +2,7 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton and database tables. Next: job runner. The real VPS is connected at the end of phase 1.
+**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner (deploys are still a placeholder). Next: Docker operations. The real VPS is connected at the end of phase 1.
 
 ## Commands
 
