@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"simpaas/internal/docker"
 	"simpaas/internal/jobs"
 	"simpaas/internal/store"
 )
@@ -38,6 +39,12 @@ func serve(args []string) error {
 	}
 	defer db.Close()
 
+	dock, err := docker.Connect(ctx, "simpaas")
+	if err != nil {
+		return err
+	}
+	defer dock.Close()
+
 	log.Printf("simpaas ready, state in %s", *dataDir)
 	if err := jobs.NewRunner(db, runDeploy).Run(ctx); err != nil {
 		return err
@@ -46,7 +53,7 @@ func serve(args []string) error {
 	return nil
 }
 
-// runDeploy is a placeholder until the Docker part exists.
+// runDeploy is a placeholder until the deploy flow exists.
 func runDeploy(ctx context.Context, job *store.Job) error {
 	return errors.New("deploying is not built yet")
 }

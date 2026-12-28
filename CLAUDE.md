@@ -2,13 +2,13 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner (deploys are still a placeholder). Next: Docker operations. The real VPS is connected at the end of phase 1.
+**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations (the deploy itself is still a placeholder). Next: Caddy. The real VPS is connected at the end of phase 1.
 
 ## Commands
 
 - Build: `go build -o bin/simpaas ./cmd/simpaas`
 - Run: `./bin/simpaas serve` (state goes in `./data`; change it with `-data`)
-- Test: `go vet ./... && go test ./...`
+- Test: `go vet ./... && go test ./...` (needs Docker running; add `-short` to skip those tests)
 
 ## Hard constraints
 
@@ -118,6 +118,7 @@ Ask the user before work that depends on one of these. Once decided, move it to 
 - Dashboard frontend
 - Tailscale or Cloudflare Access
 - Test repo with a Dockerfile
+- Persistent app files (once the basic deploy flow works): anything an app writes inside its container, such as uploads or its own SQLite file, is lost on the next deploy, because each version gets a new container. The leading idea is an optional persistent folder per app, kept in the data folder, mounted into every version and included in backups. Until then, apps must keep their data in Postgres or outside the server.
 - Migration rollback (phase 3, not needed before): the leading idea is a per-app option to snapshot the database after the old container stops and restore it if the deploy fails. Visitors never reach the failed version, so none of their data is lost. The cost is longer downtime for larger databases.
 
 ## Keeping this file current
