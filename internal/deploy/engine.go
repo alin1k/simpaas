@@ -3,7 +3,6 @@ package deploy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -19,12 +18,21 @@ type Engine struct {
 	caddy  *caddy.Caddy
 	// logsDir keeps the logs of containers that have been removed.
 	logsDir string
+	// sitesDir holds the files of static apps, as <app>/<deploy>.
+	sitesDir string
 	// onStep lets tests interrupt a deploy between its steps.
 	onStep func(name string)
 }
 
 func NewEngine(s *store.Store, d *docker.Docker, c *caddy.Caddy, dataDir string) *Engine {
-	return &Engine{store: s, docker: d, caddy: c, logsDir: filepath.Join(dataDir, "logs"), onStep: func(string) {}}
+	return &Engine{
+		store:    s,
+		docker:   d,
+		caddy:    c,
+		logsDir:  filepath.Join(dataDir, "logs"),
+		sitesDir: filepath.Join(dataDir, "sites"),
+		onStep:   func(string) {},
+	}
 }
 
 // Start puts every app back to the version the database marks active, then
@@ -37,7 +45,10 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return e.caddy.Start(ctx, routes)
+	if err := e.caddy.Start(ctx, routes); err != nil {
+		return err
+	}
+	return e.cleanSites()
 }
 
 // Run carries out one deploy. An error means the new version isn't live.
@@ -47,7 +58,7 @@ func (e *Engine) Run(ctx context.Context, job *store.Job) error {
 		return err
 	}
 	if app.Type == "static" {
-		return errors.New("static deploys are not built yet")
+		return e.deployStatic(ctx, job, app)
 	}
 	return e.deployContainer(ctx, job, app)
 }

@@ -2,7 +2,7 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing, container deploys with health checks and rollback, startup recovery. Next: static deploys, then the remaining commands (add app, add route, deploy, status). The real VPS is connected at the end of phase 1.
+**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing, container deploys with health checks and rollback, startup recovery, static deploys. Next, to finish step 1: the remaining commands (add app, add route, deploy, status). The real VPS is connected at the end of phase 1.
 
 ## Commands
 
@@ -74,12 +74,12 @@ Two versions of a container app never run at once. This was chosen for simplicit
 
 ### Static apps
 
-Same pipeline, but the image holds only the built files and is never run.
+Same pipeline, but the image holds only the built files, in `/site`, and is never run (`FROM scratch` plus `COPY dist /site`). Links inside it are refused.
 
 1. Actions builds the frontend, pushes the image to GHCR and calls the deploy endpoint.
 2. The platform pulls the image, copies its files into a new folder for that deploy and checks that `index.html` exists.
 3. Caddy switches to the new folder, then SQLite marks it active. There is no downtime.
-4. The previous folder is kept for rollback.
+4. The previous folder is kept for rollback, and older ones are deleted.
 
 If any step fails, the old folder keeps being served. Startup recovery works the same way: Caddy points to the folder SQLite marks active.
 

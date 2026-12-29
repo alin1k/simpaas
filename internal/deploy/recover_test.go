@@ -52,6 +52,20 @@ func runAndStopAt(step, how string) error {
 	return jobs.NewRunner(f.store, f.engine.Run).Run(ctx)
 }
 
+// runUntil starts another simpaas process, which must stop at the given step of
+// the queued deploy.
+func runUntil(t *testing.T, step, how, dir, instance, listen string) {
+	t.Helper()
+	simpaas := exec.Command(os.Args[0])
+	simpaas.Env = append(os.Environ(), "TEST_STOP_AT="+step, "TEST_STOP_HOW="+how,
+		"TEST_DIR="+dir, "TEST_INSTANCE="+instance, "TEST_LISTEN="+listen)
+	out, err := simpaas.CombinedOutput()
+	killed := simpaas.ProcessState.Sys().(syscall.WaitStatus).Signaled()
+	if killed != (how == "kill") || (!killed && err != nil) {
+		t.Fatalf("simpaas did not stop as planned: %v\n%s", err, out)
+	}
+}
+
 func TestRecovery(t *testing.T) {
 	t.Parallel()
 	env := testdocker.New(t)
@@ -122,14 +136,7 @@ func TestRecovery(t *testing.T) {
 			}
 			f.close()
 
-			simpaas := exec.Command(os.Args[0])
-			simpaas.Env = append(os.Environ(), "TEST_STOP_AT="+tt.step, "TEST_STOP_HOW="+tt.how,
-				"TEST_DIR="+dir, "TEST_INSTANCE="+env.Instance, "TEST_LISTEN="+listen)
-			out, err := simpaas.CombinedOutput()
-			killed := simpaas.ProcessState.Sys().(syscall.WaitStatus).Signaled()
-			if killed != (tt.how == "kill") || (!killed && err != nil) {
-				t.Fatalf("simpaas did not stop as planned: %v\n%s", err, out)
-			}
+			runUntil(t, tt.step, tt.how, dir, env.Instance, listen)
 
 			restart(t)
 			var status string

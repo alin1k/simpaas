@@ -117,15 +117,17 @@ func (c *Caddy) Apply(ctx context.Context, routes []Route) error {
 }
 
 func (c *Caddy) load(ctx context.Context, config []byte) error {
+	// Caddy's admin API only listens inside its own container, so apps can't
+	// use it to change where visitors go. The config is sent directly, because
+	// Docker Desktop can show a container an old copy of a file that just
+	// changed, and Caddy would then report success without changing anything.
+	err := c.docker.Exec(ctx, c.container, config, "caddy", "reload", "--config", "-")
+	if err != nil {
+		return fmt.Errorf("update Caddy routes: %w", err)
+	}
 	next := filepath.Join(c.configDir, nextFile)
 	if err := writeConfig(next, config); err != nil {
 		return err
-	}
-	// Caddy's admin API only listens inside its own container, so apps can't
-	// use it to change where visitors go.
-	err := c.docker.Exec(ctx, c.container, "caddy", "reload", "--config", configInContainer+"/"+nextFile)
-	if err != nil {
-		return fmt.Errorf("update Caddy routes: %w", err)
 	}
 	if err := os.Rename(next, filepath.Join(c.configDir, currentFile)); err != nil {
 		return fmt.Errorf("save Caddy config: %w", err)

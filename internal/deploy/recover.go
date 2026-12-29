@@ -10,7 +10,7 @@ import (
 	"simpaas/internal/store"
 )
 
-// recoverApps makes the containers match the database after a crash, a reboot or
+// recoverApps makes the containers and static files match the database after a crash, a reboot or
 // an ordinary restart. Apps that are already right are left alone. A problem
 // with one app is reported without holding up the others.
 func (e *Engine) recoverApps(ctx context.Context) error {
@@ -28,10 +28,12 @@ func (e *Engine) recoverApps(ctx context.Context) error {
 	}
 
 	for _, app := range apps {
-		if app.Type != "container" {
-			continue
+		var err error
+		if app.Type == "static" {
+			err = e.recoverSite(ctx, app)
+		} else {
+			err = e.recoverContainer(ctx, app, byApp[app.Name])
 		}
-		err := e.recoverContainer(ctx, app, byApp[app.Name])
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

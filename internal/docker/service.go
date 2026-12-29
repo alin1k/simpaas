@@ -129,11 +129,11 @@ func (d *Docker) PullIfMissing(ctx context.Context, image string) error {
 	return err
 }
 
-// Exec runs a command inside a service's container. The error includes what the
-// command printed.
-func (d *Docker) Exec(ctx context.Context, name string, command ...string) error {
+// Exec runs a command inside a service's container, giving it input to read. The
+// error includes what the command printed.
+func (d *Docker) Exec(ctx context.Context, name string, input []byte, command ...string) error {
 	created, err := d.api.ExecCreate(ctx, name, client.ExecCreateOptions{
-		Cmd: command, AttachStdout: true, AttachStderr: true,
+		Cmd: command, AttachStdin: true, AttachStdout: true, AttachStderr: true,
 	})
 	if err != nil {
 		return fmt.Errorf("run %s in %s: %w", command[0], name, err)
@@ -143,8 +143,12 @@ func (d *Docker) Exec(ctx context.Context, name string, command ...string) error
 		return fmt.Errorf("run %s in %s: %w", command[0], name, err)
 	}
 	defer attached.Close()
-	// Reading the output ignores ctx, so close the connection when it ends.
+	// Reading and writing ignore ctx, so close the connection when it ends.
 	defer context.AfterFunc(ctx, attached.Close)()
+
+	// If this fails, the command stopped early, and its output says why.
+	attached.Conn.Write(input)
+	attached.CloseWrite()
 
 	var output bytes.Buffer
 	if _, err := stdcopy.StdCopy(&output, &output, attached.Reader); err != nil {

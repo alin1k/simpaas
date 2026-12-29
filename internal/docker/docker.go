@@ -18,6 +18,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 const (
@@ -104,37 +105,61 @@ func (d *Docker) ensureNetwork(ctx context.Context) error {
 // digest, such as ghcr.io/me/app@sha256:..., so a tag that moves later can't
 // change what runs.
 func (d *Docker) Pull(ctx context.Context, image string) (pinned string, err error) {
+	pulled, err := d.pull(ctx, image, nil)
+	if err != nil {
+		return "", err
+	}
+	if p := pulled.platform; p.OS != "linux" || p.Architecture != d.arch {
+		return "", fmt.Errorf("%s is built for %s/%s, but this server needs linux/%s",
+			image, p.OS, p.Architecture, d.arch)
+	}
+	return pulled.pinned, nil
+}
+
+type pulledImage struct {
+	pinned   string
+	platform ocispec.Platform
+}
+
+// pull downloads an image for the given platform. With nil, Docker prefers this
+// server's, but may return another one if that's all there is.
+func (d *Docker) pull(ctx context.Context, image string, platform *ocispec.Platform) (pulledImage, error) {
 	named, err := reference.ParseNormalizedNamed(image)
 	if err != nil {
-		return "", fmt.Errorf("image name %q: %w", image, err)
+		return pulledImage{}, fmt.Errorf("image name %q: %w", image, err)
 	}
 	// Without a tag, Docker would download every tag there is.
 	named = reference.TagNameOnly(named)
 
-	progress, err := d.api.ImagePull(ctx, named.String(), client.ImagePullOptions{})
+	var pullOptions client.ImagePullOptions
+	var inspectOptions []client.ImageInspectOption
+	if platform != nil {
+		pullOptions.Platforms = []ocispec.Platform{*platform}
+		inspectOptions = append(inspectOptions, client.ImageInspectWithPlatform(platform))
+	}
+	progress, err := d.api.ImagePull(ctx, named.String(), pullOptions)
 	if err != nil {
-		return "", fmt.Errorf("pull %s: %w", image, err)
+		return pulledImage{}, fmt.Errorf("pull %s: %w", image, err)
 	}
 	defer progress.Close()
 	if err := progress.Wait(ctx); err != nil {
-		return "", fmt.Errorf("pull %s: %w", image, err)
+		return pulledImage{}, fmt.Errorf("pull %s: %w", image, err)
 	}
 
-	info, err := d.api.ImageInspect(ctx, named.String())
+	info, err := d.api.ImageInspect(ctx, named.String(), inspectOptions...)
 	if err != nil {
-		return "", fmt.Errorf("inspect %s: %w", image, err)
-	}
-	if info.Os != "linux" || info.Architecture != d.arch {
-		return "", fmt.Errorf("%s is built for %s/%s, but this server needs linux/%s",
-			image, info.Os, info.Architecture, d.arch)
+		return pulledImage{}, fmt.Errorf("inspect %s: %w", image, err)
 	}
 	for _, repoDigest := range info.RepoDigests {
 		candidate, err := reference.ParseNormalizedNamed(repoDigest)
 		if err == nil && candidate.Name() == named.Name() {
-			return candidate.String(), nil
+			return pulledImage{
+				pinned:   candidate.String(),
+				platform: ocispec.Platform{OS: info.Os, Architecture: info.Architecture, Variant: info.Variant},
+			}, nil
 		}
 	}
-	return "", fmt.Errorf("Docker reported no digest for %s", image)
+	return pulledImage{}, fmt.Errorf("Docker reported no digest for %s", image)
 }
 
 // Spec describes the container for one version of an app.

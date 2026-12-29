@@ -97,7 +97,41 @@ func (e *Env) image(t *testing.T, mode, arch string, provenance bool) string {
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image := fmt.Sprintf("%s/app:%s-%s-%t", e.registry, mode, arch, provenance)
+	return e.push(t, dir, fmt.Sprintf("app:%s-%s-%t", mode, arch, provenance), arch, provenance)
+}
+
+// Site builds an image holding only the given files, by path from the top of
+// the image. A value starting with "-> " makes a symbolic link.
+func (e *Env) Site(t *testing.T, tag, arch string, provenance bool, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, "files", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if target, isLink := strings.CutPrefix(content, "-> "); isLink {
+			err = os.Symlink(target, path)
+		} else {
+			err = os.WriteFile(path, []byte(content), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY files /\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return e.push(t, dir, "site:"+tag, arch, provenance)
+}
+
+func (e *Env) push(t *testing.T, dir, name, arch string, provenance bool) string {
+	t.Helper()
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	image := e.registry + "/" + name
 	run(t, "docker", "build", "-q", "--platform", "linux/"+arch,
 		fmt.Sprintf("--provenance=%t", provenance), "-t", image, dir)
 	run(t, "docker", "push", "-q", image)

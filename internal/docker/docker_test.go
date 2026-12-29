@@ -27,6 +27,7 @@ func TestDocker(t *testing.T) {
 		t.Run("lifecycle", func(t *testing.T) { t.Parallel(); testLifecycle(t, d, env) })
 		t.Run("crash", func(t *testing.T) { t.Parallel(); testCrash(t, d, env) })
 		t.Run("bad pulls", func(t *testing.T) { t.Parallel(); testBadPulls(t, d, env) })
+		t.Run("files", func(t *testing.T) { t.Parallel(); testPullFiles(t, d, env) })
 	})
 }
 
@@ -147,14 +148,10 @@ func testCrash(t *testing.T, d *Docker, env *testdocker.Env) {
 }
 
 func testBadPulls(t *testing.T, d *Docker, env *testdocker.Env) {
-	otherArch := "amd64"
-	if runtime.GOARCH == "amd64" {
-		otherArch = "arm64"
-	}
-	good := env.Image(t, "good", otherArch)
+	good := env.Image(t, "good", otherArch())
 	for name, image := range map[string]string{
 		"wrong CPU":               good,
-		"wrong CPU, plain format": env.PlainImage(t, "good", otherArch),
+		"wrong CPU, plain format": env.PlainImage(t, "good", otherArch()),
 		"missing":                 strings.Replace(good, "/app:", "/nothing:", 1),
 		"invalid name":            "Not An Image",
 	} {
@@ -164,6 +161,13 @@ func testBadPulls(t *testing.T, d *Docker, env *testdocker.Env) {
 			t.Logf("%s: %v", name, err)
 		}
 	}
+}
+
+func otherArch() string {
+	if runtime.GOARCH == "amd64" {
+		return "arm64"
+	}
+	return "amd64"
 }
 
 func inspect(t *testing.T, d *Docker, id string) Container {
