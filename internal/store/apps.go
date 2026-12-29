@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -19,19 +20,60 @@ type App struct {
 	HealthTimeout time.Duration
 }
 
-func (s *Store) App(id int64) (App, error) {
-	a := App{ID: id}
+const selectApps = `
+	SELECT id, name, type, coalesce(active_deploy_id, 0), coalesce(port, 0),
+		coalesce(health_path, ''), coalesce(health_timeout_seconds, 0)
+	FROM apps`
+
+func scanApp(scan func(...any) error) (App, error) {
+	var a App
 	var seconds int64
-	err := s.db.QueryRow(`
-		SELECT name, type, coalesce(active_deploy_id, 0), coalesce(port, 0),
-			coalesce(health_path, ''), coalesce(health_timeout_seconds, 0)
-		FROM apps WHERE id = ?`, id,
-	).Scan(&a.Name, &a.Type, &a.ActiveDeployID, &a.Port, &a.HealthPath, &seconds)
+	err := scan(&a.ID, &a.Name, &a.Type, &a.ActiveDeployID, &a.Port, &a.HealthPath, &seconds)
+	a.HealthTimeout = time.Duration(seconds) * time.Second
+	return a, err
+}
+
+func (s *Store) App(id int64) (App, error) {
+	a, err := scanApp(s.db.QueryRow(selectApps+` WHERE id = ?`, id).Scan)
 	if err != nil {
 		return App{}, fmt.Errorf("read app %d: %w", id, err)
 	}
-	a.HealthTimeout = time.Duration(seconds) * time.Second
 	return a, nil
+}
+
+func (s *Store) Apps() ([]App, error) {
+	rows, err := s.db.Query(selectApps + ` ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("read apps: %w", err)
+	}
+	defer rows.Close()
+	var apps []App
+	for rows.Next() {
+		a, err := scanApp(rows.Scan)
+		if err != nil {
+			return nil, fmt.Errorf("read apps: %w", err)
+		}
+		apps = append(apps, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read apps: %w", err)
+	}
+	return apps, nil
+}
+
+// Digest returns the exact image one of an app's deploys used, which is empty if
+// it never got that far. The bool is false if the app has no such deploy.
+func (s *Store) Digest(appID, deployID int64) (string, bool, error) {
+	var digest string
+	err := s.db.QueryRow(`SELECT coalesce(digest, '') FROM deploys WHERE app_id = ? AND id = ?`,
+		appID, deployID).Scan(&digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read deploy %d: %w", deployID, err)
+	}
+	return digest, true, nil
 }
 
 // SetDigest records the exact image a deploy uses.
@@ -50,7 +92,8 @@ func (s *Store) Activate(appID, deployID int64) error {
 	return nil
 }
 
-// AddEvent records something for people to read. Level is info or error.
+// AddEvent records something for people to read. Level is info or error, and
+// deployID is 0 if it isn't about a deploy.
 func (s *Store) AddEvent(appID, deployID int64, level, message string) error {
 	return s.inTx(func(tx *sql.Tx) error { return addEvent(tx, appID, deployID, level, message) })
 }

@@ -26,45 +26,56 @@ type fixture struct {
 	db     *sql.DB
 	docker *docker.Docker
 	listen netip.AddrPort
-	dir    string
 }
 
-func newFixture(t *testing.T, env *testdocker.Env) *fixture {
+// newFixture starts an engine with two container apps and no deploys.
+func newFixture(t *testing.T, env *testdocker.Env, dir string) *fixture {
 	t.Helper()
-	f := &fixture{dir: t.TempDir()}
-	var err error
-	if f.store, err = store.Open(f.dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.store.Close() })
-	if f.db, err = sql.Open("sqlite", filepath.Join(f.dir, "simpaas.db")+"?_pragma=busy_timeout(5000)"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.db.Close() })
-	if f.docker, err = docker.Connect(t.Context(), env.Instance); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.docker.Close() })
-
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.listen = netip.MustParseAddrPort(l.Addr().String())
 	l.Close()
-	proxy, err := caddy.New(f.docker, f.dir, f.listen)
+	f, err := openFixture(t.Context(), dir, env.Instance, l.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { f.close() })
 	f.exec(t, `
 		INSERT INTO apps (id, name, type, port, health_path, health_timeout_seconds) VALUES
 			(1, 'api', 'container', 8080, '/health', 2), (2, 'slow', 'container', 8080, '/health', 15);
 		INSERT INTO routes (app_id, hostname) VALUES (1, 'api.localhost'), (2, 'slow.localhost')`)
-	f.engine = NewEngine(f.store, f.docker, proxy, f.dir)
 	if err := f.engine.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// openFixture connects an engine to an existing data folder, without starting it.
+func openFixture(ctx context.Context, dir, instance, listen string) (*fixture, error) {
+	f := &fixture{listen: netip.MustParseAddrPort(listen)}
+	var err error
+	if f.store, err = store.Open(dir); err != nil {
+		return nil, err
+	}
+	if f.db, err = sql.Open("sqlite", filepath.Join(dir, "simpaas.db")+"?_pragma=busy_timeout(5000)"); err != nil {
+		return nil, err
+	}
+	if f.docker, err = docker.Connect(ctx, instance); err != nil {
+		return nil, err
+	}
+	proxy, err := caddy.New(f.docker, dir, f.listen)
+	if err != nil {
+		return nil, err
+	}
+	f.engine = NewEngine(f.store, f.docker, proxy, dir)
+	return f, nil
+}
+
+func (f *fixture) close() {
+	f.docker.Close()
+	f.db.Close()
+	f.store.Close()
 }
 
 func (f *fixture) exec(t *testing.T, query string) {
@@ -176,8 +187,9 @@ func dockerCLI(t *testing.T, args ...string) string {
 }
 
 func TestContainerDeploys(t *testing.T) {
+	t.Parallel()
 	env := testdocker.New(t)
-	f := newFixture(t, env)
+	f := newFixture(t, env, t.TempDir())
 	one, two, crash := env.Image(t, "one", ""), env.Image(t, "two", ""), env.Image(t, "crash", "")
 
 	// Each step continues from the one before.

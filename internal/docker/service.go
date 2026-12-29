@@ -70,7 +70,7 @@ func (d *Docker) ensureService(ctx context.Context, name string, spec ServiceSpe
 	}
 
 	// Download before removing the old container, to keep the gap short.
-	if err := d.pullIfMissing(ctx, spec.Image); err != nil {
+	if err := d.PullIfMissing(ctx, spec.Image); err != nil {
 		return err
 	}
 	if exists {
@@ -119,9 +119,9 @@ func (d *Docker) ensureService(ctx context.Context, name string, spec ServiceSpe
 	return d.Start(ctx, name)
 }
 
-// pullIfMissing skips the download when the image is already here, so simpaas
+// PullIfMissing skips the download when the image is already here, so simpaas
 // can start without internet access.
-func (d *Docker) pullIfMissing(ctx context.Context, image string) error {
+func (d *Docker) PullIfMissing(ctx context.Context, image string) error {
 	_, err := d.api.ImageInspect(ctx, image)
 	if errdefs.IsNotFound(err) {
 		_, err = d.Pull(ctx, image)

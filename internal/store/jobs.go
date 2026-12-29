@@ -149,7 +149,7 @@ func finishJob(tx *sql.Tx, job *Job, jobErr error) error {
 }
 
 func addEvent(tx *sql.Tx, appID, deployID int64, level, message string) error {
-	_, err := tx.Exec(`INSERT INTO events (app_id, deploy_id, level, message) VALUES (?, ?, ?, ?)`,
+	_, err := tx.Exec(`INSERT INTO events (app_id, deploy_id, level, message) VALUES (?, nullif(?, 0), ?, ?)`,
 		appID, deployID, level, message)
 	return err
 }

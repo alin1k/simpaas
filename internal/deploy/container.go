@@ -24,13 +24,15 @@ func (e *Engine) deployContainer(ctx context.Context, job *store.Job, app store.
 	if err := e.store.SetDigest(job.DeployID, image); err != nil {
 		return err
 	}
-	e.note(job, "info", "Image downloaded")
+	e.note(app.ID, job.DeployID, "info", "Image downloaded")
+	e.onStep("image downloaded")
 	newID, err := e.docker.Create(ctx, docker.Spec{
 		App: app.Name, DeployID: job.DeployID, Image: image, Port: app.Port,
 	})
 	if err != nil {
 		return err
 	}
+	e.onStep("new container created")
 	others, err := e.otherContainers(ctx, app, newID)
 	if err != nil {
 		return errors.Join(err, e.docker.Remove(ctx, newID))
@@ -44,12 +46,14 @@ func (e *Engine) deployContainer(ctx context.Context, job *store.Job, app store.
 	}
 
 	// The new version is live. Problems from here on are only worth a note.
+	e.onStep("new version active")
 	if err := e.docker.EnableRestart(ctx, newID); err != nil {
-		e.note(job, "error", err.Error())
+		e.note(app.ID, job.DeployID, "error", err.Error())
 	}
 	for _, c := range others {
-		e.discard(ctx, job, c.ID, c.DeployID)
+		e.discard(ctx, app, c.ID, c.DeployID)
 	}
+	e.onStep("old version removed")
 	return nil
 }
 
@@ -60,13 +64,16 @@ func (e *Engine) switchTo(ctx context.Context, job *store.Job, app store.App, ne
 			return err
 		}
 	}
+	e.onStep("old version stopped")
 	if err := e.docker.Start(ctx, newID); err != nil {
 		return err
 	}
+	e.onStep("new version started")
 	if err := e.waitHealthy(ctx, newID, app); err != nil {
 		return err
 	}
-	e.note(job, "info", "New version is healthy")
+	e.note(app.ID, job.DeployID, "info", "New version is healthy")
+	e.onStep("new version healthy")
 
 	routes, err := e.routes(map[string]int64{app.Name: job.DeployID})
 	if err != nil {
@@ -75,18 +82,20 @@ func (e *Engine) switchTo(ctx context.Context, job *store.Job, app store.App, ne
 	if err := e.caddy.Apply(ctx, routes); err != nil {
 		return err
 	}
+	e.onStep("visitors switched")
 	return e.store.Activate(app.ID, job.DeployID)
 }
 
 // restoreOld removes a new version that failed and brings the old one back. It
 // returns the reason for the failure, plus anything that went wrong here.
 func (e *Engine) restoreOld(ctx context.Context, job *store.Job, app store.App, newID string, others []docker.Container, reason error) error {
-	e.note(job, "error", "New version failed: "+reason.Error())
+	e.note(app.ID, job.DeployID, "error", "New version failed: "+reason.Error())
 	if err := e.docker.Stop(ctx, newID); err != nil {
 		// Starting the old version now could leave two running.
 		return fmt.Errorf("%w; the old version was not restarted, because the new one can't be stopped: %w", reason, err)
 	}
-	e.discard(ctx, job, newID, job.DeployID)
+	e.discard(ctx, app, newID, job.DeployID)
+	e.onStep("failed version removed")
 
 	if app.ActiveDeployID == 0 {
 		return reason // this was the first deploy
@@ -94,7 +103,7 @@ func (e *Engine) restoreOld(ctx context.Context, job *store.Job, app store.App, 
 	if err := e.startOld(ctx, app, others); err != nil {
 		return fmt.Errorf("%w; the old version is also down: %w", reason, err)
 	}
-	e.note(job, "info", fmt.Sprintf("Went back to deploy %d", app.ActiveDeployID))
+	e.note(app.ID, job.DeployID, "info", fmt.Sprintf("Went back to deploy %d", app.ActiveDeployID))
 	return reason
 }
 
@@ -121,13 +130,13 @@ func (e *Engine) startOld(ctx context.Context, app store.App, others []docker.Co
 
 // discard saves a stopped container's logs and removes it. If the logs can't be
 // saved, it keeps the container.
-func (e *Engine) discard(ctx context.Context, job *store.Job, id string, deployID int64) {
-	err := e.docker.SaveLogs(ctx, id, e.logPath(job.AppName, deployID))
+func (e *Engine) discard(ctx context.Context, app store.App, id string, deployID int64) {
+	err := e.docker.SaveLogs(ctx, id, e.logPath(app.Name, deployID))
 	if err == nil {
 		err = e.docker.Remove(ctx, id)
 	}
 	if err != nil {
-		e.note(job, "error", fmt.Sprintf("Could not clean up deploy %d: %v", deployID, err))
+		e.note(app.ID, deployID, "error", fmt.Sprintf("Could not clean up deploy %d: %v", deployID, err))
 	}
 }
 

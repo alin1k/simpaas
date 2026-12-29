@@ -2,7 +2,7 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing, container deploys with health checks and rollback. Next: startup recovery, then static deploys and the remaining commands (add app, add route, deploy, status). The real VPS is connected at the end of phase 1.
+**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing, container deploys with health checks and rollback, startup recovery. Next: static deploys, then the remaining commands (add app, add route, deploy, status). The real VPS is connected at the end of phase 1.
 
 ## Commands
 
@@ -68,7 +68,7 @@ Discussed but open to change. If there is a good reason to deviate, raise it wit
 6. If healthy: Caddy switches to it, SQLite marks it active, then the old container's logs are saved and it is removed.
 7. If not: the new container's logs are saved and it is removed, the old one starts again and the deploy is marked failed. Caddy was never switched, so it still points to the old one.
 
-If the platform dies mid-deploy, startup restores whichever version SQLite marks active.
+If the platform dies mid-deploy, startup restores whichever version SQLite marks active, recreating its container from the exact image if it is missing. Containers the database doesn't know are left alone.
 
 Two versions of a container app never run at once. This was chosen for simplicity and accepts brief downtime on each deploy. Zero-downtime deploys may come later as a per-app option.
 

@@ -46,6 +46,9 @@ func Open(dataDir string) (*Store, error) {
 
 func (s *Store) Close() error {
 	err := s.db.Close()
+	// Unlock explicitly: a child process that is just starting may briefly hold
+	// a copy of the file, which would keep the lock after closing ours.
+	syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
 	s.lock.Close()
 	return err
 }

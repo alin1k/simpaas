@@ -19,14 +19,20 @@ type Engine struct {
 	caddy  *caddy.Caddy
 	// logsDir keeps the logs of containers that have been removed.
 	logsDir string
+	// onStep lets tests interrupt a deploy between its steps.
+	onStep func(name string)
 }
 
 func NewEngine(s *store.Store, d *docker.Docker, c *caddy.Caddy, dataDir string) *Engine {
-	return &Engine{store: s, docker: d, caddy: c, logsDir: filepath.Join(dataDir, "logs")}
+	return &Engine{store: s, docker: d, caddy: c, logsDir: filepath.Join(dataDir, "logs"), onStep: func(string) {}}
 }
 
-// Start brings Caddy up, serving the versions the database marks active.
+// Start puts every app back to the version the database marks active, then
+// brings Caddy up to serve them. Call it before running any deploys.
 func (e *Engine) Start(ctx context.Context) error {
+	if err := e.recoverApps(ctx); err != nil {
+		return err
+	}
 	routes, err := e.routes(nil)
 	if err != nil {
 		return err
@@ -47,8 +53,8 @@ func (e *Engine) Run(ctx context.Context, job *store.Job) error {
 }
 
 // note adds to the event log. Failing to write it shouldn't fail a deploy.
-func (e *Engine) note(job *store.Job, level, message string) {
-	if err := e.store.AddEvent(job.AppID, job.DeployID, level, message); err != nil {
+func (e *Engine) note(appID, deployID int64, level, message string) {
+	if err := e.store.AddEvent(appID, deployID, level, message); err != nil {
 		log.Printf("could not save event %q: %v", message, err)
 	}
 }
