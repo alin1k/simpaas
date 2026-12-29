@@ -38,7 +38,7 @@ func (e *Engine) deployStatic(ctx context.Context, job *store.Job, app store.App
 	e.note(app.ID, job.DeployID, "info", "Files are ready")
 	e.onStep("files ready")
 
-	if err := e.switchSite(ctx, job, app); err != nil {
+	if err := e.goLive(ctx, app, job.DeployID); err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
@@ -54,25 +54,9 @@ func (e *Engine) deployStatic(ctx context.Context, job *store.Job, app store.App
 	return nil
 }
 
-func (e *Engine) switchSite(ctx context.Context, job *store.Job, app store.App) error {
-	routes, err := e.routes(map[string]int64{app.Name: job.DeployID})
-	if err != nil {
-		return err
-	}
-	if err := e.caddy.Apply(ctx, routes); err != nil {
-		return err
-	}
-	e.onStep("visitors switched")
-	return e.store.Activate(app.ID, job.DeployID)
-}
-
 // restoreSite sends visitors back to the old version, then removes the new one.
 func (e *Engine) restoreSite(ctx context.Context, job *store.Job, app store.App, reason error) error {
-	routes, err := e.routes(nil)
-	if err == nil {
-		err = e.caddy.Apply(ctx, routes)
-	}
-	if err != nil {
+	if err := e.ApplyRoutes(ctx); err != nil {
 		// Caddy may still be using the new files, so keep them.
 		return fmt.Errorf("%w; could not go back to the old version: %w", reason, err)
 	}

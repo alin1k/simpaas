@@ -20,6 +20,31 @@ type App struct {
 	HealthTimeout time.Duration
 }
 
+// AddApp saves a new app. ID and ActiveDeployID are ignored.
+func (s *Store) AddApp(a App) error {
+	if err := checkApp(a); err != nil {
+		return err
+	}
+	err := s.inTx(func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM apps WHERE name = ?)`, a.Name).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return invalid("there is already an app called %s", a.Name)
+		}
+		// Static apps leave the container settings empty.
+		_, err := tx.Exec(`INSERT INTO apps (name, type, port, health_path, health_timeout_seconds)
+			VALUES (?, ?, nullif(?, 0), nullif(?, ''), nullif(?, 0))`,
+			a.Name, a.Type, a.Port, a.HealthPath, int64(a.HealthTimeout/time.Second))
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("add app: %w", err)
+	}
+	return nil
+}
+
 const selectApps = `
 	SELECT id, name, type, coalesce(active_deploy_id, 0), coalesce(port, 0),
 		coalesce(health_path, ''), coalesce(health_timeout_seconds, 0)

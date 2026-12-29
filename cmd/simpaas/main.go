@@ -2,66 +2,97 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"log"
-	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
-
-	"simpaas/internal/caddy"
-	"simpaas/internal/deploy"
-	"simpaas/internal/docker"
-	"simpaas/internal/jobs"
-	"simpaas/internal/store"
 )
 
+const usage = `simpaas runs your apps on this machine.
+
+  simpaas serve                             start simpaas
+  simpaas app add <name> -port <port>       add an app that runs as a container
+  simpaas app add <name> -type static       add a frontend made of plain files
+  simpaas route add <app> <hostname> [path] choose where an app is reachable
+  simpaas deploy <app> <image>              release a new version
+  simpaas status                            show apps and recent events
+
+A path is everything by default. Use quotes for a section: '/api/*'
+Add -h to a command to see its options.
+`
+
+// errUsage means the command was typed wrong and the reason is already printed.
+var errUsage = errors.New("usage")
+
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage: simpaas serve [-data folder] [-listen address]")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := run(ctx, os.Args[1:])
+	switch {
+	case errors.Is(err, errUsage):
 		os.Exit(2)
-	}
-	if err := serve(os.Args[2:]); err != nil {
-		log.Fatal(err)
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "simpaas:", err)
+		os.Exit(1)
 	}
 }
 
-func serve(args []string) error {
-	flags := flag.NewFlagSet("serve", flag.ExitOnError)
-	dataDir := flags.String("data", "data", "folder for the database and other state")
-	listen := netip.MustParseAddrPort("127.0.0.1:8080")
-	flags.TextVar(&listen, "listen", listen, "address where visitors reach the apps")
-	flags.Parse(args)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	db, err := store.Open(*dataDir)
-	if err != nil {
-		return err
+func run(ctx context.Context, args []string) error {
+	word := func(i int) string {
+		if i < len(args) {
+			return args[i]
+		}
+		return ""
 	}
-	defer db.Close()
+	switch {
+	case word(0) == "serve":
+		return serve(ctx, args[1:])
+	case word(0) == "app" && word(1) == "add":
+		return appAdd(ctx, args[2:])
+	case word(0) == "route" && word(1) == "add":
+		return routeAdd(ctx, args[2:])
+	case word(0) == "deploy":
+		return deployApp(ctx, args[1:])
+	case word(0) == "status":
+		return status(ctx, args[1:])
+	case word(0) == "help" || word(0) == "-h" || word(0) == "--help":
+		fmt.Print(usage)
+		return nil
+	}
+	fmt.Fprint(os.Stderr, usage)
+	return errUsage
+}
 
-	dock, err := docker.Connect(ctx, "simpaas")
-	if err != nil {
-		return err
+// parse reads a command's options, which may come before, between or after its
+// other arguments, and returns those. There must be from least to most of them.
+func parse(flags *flag.FlagSet, args []string, arguments string, least, most int) ([]string, error) {
+	flags.Usage = func() {
+		fmt.Fprintf(flags.Output(), "usage: simpaas %s %s\n", flags.Name(), arguments)
+		flags.PrintDefaults()
 	}
-	defer dock.Close()
+	var values []string
+	for {
+		if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		} else if err != nil {
+			return nil, errUsage
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		values = append(values, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+	if len(values) < least || len(values) > most {
+		flags.Usage()
+		return nil, errUsage
+	}
+	return values, nil
+}
 
-	proxy, err := caddy.New(dock, *dataDir, listen)
-	if err != nil {
-		return err
-	}
-	engine := deploy.NewEngine(db, dock, proxy, *dataDir)
-	if err := engine.Start(ctx); err != nil {
-		return err
-	}
-
-	log.Printf("simpaas ready, apps at http://%s, state in %s", listen, *dataDir)
-	if err := jobs.NewRunner(db, engine.Run).Run(ctx); err != nil {
-		return err
-	}
-	log.Print("stopping")
-	return nil
+func newFlags(name string) (flags *flag.FlagSet, dataDir *string) {
+	flags = flag.NewFlagSet(name, flag.ContinueOnError)
+	return flags, flags.String("data", "data", "simpaas's data `folder`")
 }

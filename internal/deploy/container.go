@@ -75,15 +75,7 @@ func (e *Engine) switchTo(ctx context.Context, job *store.Job, app store.App, ne
 	e.note(app.ID, job.DeployID, "info", "New version is healthy")
 	e.onStep("new version healthy")
 
-	routes, err := e.routes(map[string]int64{app.Name: job.DeployID})
-	if err != nil {
-		return err
-	}
-	if err := e.caddy.Apply(ctx, routes); err != nil {
-		return err
-	}
-	e.onStep("visitors switched")
-	return e.store.Activate(app.ID, job.DeployID)
+	return e.goLive(ctx, app, job.DeployID)
 }
 
 // restoreOld removes a new version that failed and brings the old one back. It
@@ -116,11 +108,7 @@ func (e *Engine) startOld(ctx context.Context, app store.App, others []docker.Co
 			return err
 		}
 		// Usually Caddy never left the old version, and this changes nothing.
-		routes, err := e.routes(nil)
-		if err != nil {
-			return err
-		}
-		if err := e.caddy.Apply(ctx, routes); err != nil {
+		if err := e.ApplyRoutes(ctx); err != nil {
 			return err
 		}
 		return e.waitHealthy(ctx, c.ID, app)

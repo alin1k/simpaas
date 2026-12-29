@@ -16,7 +16,8 @@ type Job struct {
 	Image    string
 }
 
-var ErrAppNotFound = errors.New("app not found")
+// ErrAppNotFound is an InputError.
+var ErrAppNotFound error = InputError{"there is no app with that name"}
 
 // QueueDeploy records a deploy and the job that will run it, and returns the
 // deploy's ID.

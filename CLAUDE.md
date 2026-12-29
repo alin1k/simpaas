@@ -2,12 +2,22 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing, container deploys with health checks and rollback, startup recovery, static deploys. Next, to finish step 1: the remaining commands (add app, add route, deploy, status). The real VPS is connected at the end of phase 1.
+**Status:** phase 1. Step 1, the deploy engine used from the command line, is finished and runs locally. Next is step 2.
+
+Steps of phase 1:
+
+1. Deploy engine: container and static deploys, rollback, startup recovery, commands (done)
+2. API for the dashboard with login, and encrypted env vars
+3. Minimal dashboard
+4. GitHub build workflow, GHCR and the deploy endpoint
+5. GitHub App
+6. Real VPS: install script, domain, HTTPS
 
 ## Commands
 
 - Build: `go build -o bin/simpaas ./cmd/simpaas`
 - Run: `./bin/simpaas serve` (state goes in `./data`, apps are at `127.0.0.1:8080`; change them with `-data` and `-listen`)
+- Use: `./bin/simpaas help` lists the commands. They reach a running `serve` through a private socket in the data folder.
 - Test: `go vet ./... && go test ./...` (needs Docker running; add `-short` to skip those tests)
 
 ## Hard constraints

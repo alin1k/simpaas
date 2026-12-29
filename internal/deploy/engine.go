@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"sync"
 
 	"simpaas/internal/caddy"
 	"simpaas/internal/docker"
@@ -16,6 +17,9 @@ type Engine struct {
 	store  *store.Store
 	docker *docker.Docker
 	caddy  *caddy.Caddy
+	// routing is held while changing what visitors see, so that adding a route
+	// can't undo the switch of a deploy that is about to be marked active.
+	routing sync.Mutex
 	// logsDir keeps the logs of containers that have been removed.
 	logsDir string
 	// sitesDir holds the files of static apps, as <app>/<deploy>.
@@ -61,6 +65,48 @@ func (e *Engine) Run(ctx context.Context, job *store.Job) error {
 		return e.deployStatic(ctx, job, app)
 	}
 	return e.deployContainer(ctx, job, app)
+}
+
+// goLive sends visitors to a new version and marks it active.
+func (e *Engine) goLive(ctx context.Context, app store.App, deployID int64) error {
+	e.routing.Lock()
+	defer e.routing.Unlock()
+	routes, err := e.routes(map[string]int64{app.Name: deployID})
+	if err != nil {
+		return err
+	}
+	if err := e.caddy.Apply(ctx, routes); err != nil {
+		return err
+	}
+	e.onStep("visitors switched")
+	return e.store.Activate(app.ID, deployID)
+}
+
+// ApplyRoutes sends visitors to the versions the database marks active. Call it
+// after changing routes.
+func (e *Engine) ApplyRoutes(ctx context.Context) error {
+	e.routing.Lock()
+	defer e.routing.Unlock()
+	routes, err := e.routes(nil)
+	if err != nil {
+		return err
+	}
+	return e.caddy.Apply(ctx, routes)
+}
+
+// Running returns the IDs of the deploys whose containers are running.
+func (e *Engine) Running(ctx context.Context) (map[int64]bool, error) {
+	containers, err := e.docker.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running := map[int64]bool{}
+	for _, c := range containers {
+		if c.Running {
+			running[c.DeployID] = true
+		}
+	}
+	return running, nil
 }
 
 // note adds to the event log. Failing to write it shouldn't fail a deploy.

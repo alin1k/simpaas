@@ -217,6 +217,26 @@ func TestStaticDeploys(t *testing.T) {
 		t.Fail()
 	}
 
+	t.Run("changing routes can't undo a deploy", func(t *testing.T) {
+		page := map[string]string{"page A": "page B", "page B": "page A"}[livePage]
+		applied := make(chan error, 1)
+		f.engine.onStep = func(name string) {
+			if name == "visitors switched" { // but not marked active yet
+				go func() { applied <- f.engine.ApplyRoutes(t.Context()) }()
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+		id, err := f.deploy(t, "web", images[page])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-applied; err != nil {
+			t.Fatal(err)
+		}
+		live, livePage = id, page
+		check(t, "/", 200, livePage)
+	})
+
 	t.Run("missing files are downloaded again", func(t *testing.T) {
 		if err := os.RemoveAll(f.engine.sitePath("web", live)); err != nil {
 			t.Fatal(err)
