@@ -26,6 +26,12 @@ const (
 	labelDeploy   = "simpaas.deploy"
 )
 
+// logLimits caps logs at about 10 MB per container.
+var logLimits = container.LogConfig{
+	Type:   "json-file",
+	Config: map[string]string{"max-size": "5m", "max-file": "2"},
+}
+
 type Docker struct {
 	api      *client.Client
 	instance string
@@ -139,6 +145,12 @@ type Spec struct {
 	Port     int    // the port the app listens on
 }
 
+// ContainerName is the name of the container for one version of an app, which is
+// also how Caddy reaches it on the shared network.
+func (d *Docker) ContainerName(app string, deployID int64) string {
+	return fmt.Sprintf("%s-%s-%d", d.instance, app, deployID)
+}
+
 // Create prepares a container without starting it and returns its ID. It won't
 // restart by itself until EnableRestart is called.
 func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
@@ -147,7 +159,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 		return "", fmt.Errorf("invalid port %d", spec.Port)
 	}
 	created, err := d.api.ContainerCreate(ctx, client.ContainerCreateOptions{
-		Name: fmt.Sprintf("%s-%s-%d", d.instance, spec.App, spec.DeployID),
+		Name: d.ContainerName(spec.App, spec.DeployID),
 		Config: &container.Config{
 			Image:        spec.Image,
 			ExposedPorts: network.PortSet{port: {}},
@@ -162,11 +174,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 			// Any free port, reachable only from this machine, for health checks.
 			// Visitors come through Caddy, over the shared network.
 			PortBindings: network.PortMap{port: {{HostIP: netip.MustParseAddr("127.0.0.1")}}},
-			// Caps logs at about 10 MB per container.
-			LogConfig: container.LogConfig{
-				Type:   "json-file",
-				Config: map[string]string{"max-size": "5m", "max-file": "2"},
-			},
+			LogConfig:    logLimits,
 		},
 	})
 	if err != nil {
@@ -243,7 +251,7 @@ func (d *Docker) SaveLogs(ctx context.Context, id, path string) (err error) {
 // Container is the current state of a container simpaas created.
 type Container struct {
 	ID        string
-	Name      string // how Caddy reaches it on the shared network
+	Name      string
 	App       string
 	DeployID  int64
 	Running   bool

@@ -2,12 +2,12 @@
 
 simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative for one person and one server. Full control matters more than feature parity; overlap with Coolify is fine.
 
-**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations (the deploy itself is still a placeholder). Next: Caddy. The real VPS is connected at the end of phase 1.
+**Status:** phase 1, step 1 (deploy engine, local and command line only) in progress. Done: project skeleton, database tables, job runner, Docker operations, Caddy routing (the deploy itself is still a placeholder). Next: container deploys and rollback. The real VPS is connected at the end of phase 1.
 
 ## Commands
 
 - Build: `go build -o bin/simpaas ./cmd/simpaas`
-- Run: `./bin/simpaas serve` (state goes in `./data`; change it with `-data`)
+- Run: `./bin/simpaas serve` (state goes in `./data`, apps are at `127.0.0.1:8080`; change them with `-data` and `-listen`)
 - Test: `go vet ./... && go test ./...` (needs Docker running; add `-short` to skip those tests)
 
 ## Hard constraints
@@ -22,7 +22,7 @@ simpaas (simple PaaS) is a lightweight, self-hosted Coolify/Vercel alternative f
 Discussed but open to change. If there is a good reason to deviate, raise it with the user first.
 
 - **SQLite** for platform state.
-- **Caddy** as reverse proxy, controlled through its admin API.
+- **Caddy** as reverse proxy. Its whole config is generated from SQLite on each change and loaded by running `caddy reload` inside its container, so the admin API is never reachable from the apps.
 - **One shared Postgres**, with a database and user per app.
 - **GitHub App** to link repos and commit the build workflow.
 - Dashboard is private (Tailscale or Cloudflare Access). Only the deploy endpoint and the apps are public.
@@ -37,7 +37,7 @@ Discussed but open to change. If there is a good reason to deviate, raise it wit
   - **container**: APIs and server-rendered frontends (such as Next.js with SSR).
   - **static**: built frontend files that Caddy serves directly, with no container of their own.
 - Routes have their own table (hostname, path, app), so several apps can share a domain. The default for an API plus a frontend is one domain: `/api/*` goes to the container with the path unchanged, everything else to the static app.
-- Static apps fall back to `index.html` for unknown paths, so client-side routing works.
+- Static apps fall back to `index.html` for unknown pages, so client-side routing works. Missing scripts and other files return 404.
 - An API and its frontend are two apps that deploy independently, even from one repo. They don't switch at the same instant, so API changes must keep working with the previous frontend.
 - Frontend env vars such as `VITE_API_URL` are fixed at build time, so they are set in GitHub Actions, not in the platform.
 
