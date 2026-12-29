@@ -1,5 +1,5 @@
 // A tiny web app for testing deploys. Its first argument picks how it behaves:
-// good, crash, unhealthy or slow.
+// crash, unhealthy or slow. Anything else works normally.
 package main
 
 import (

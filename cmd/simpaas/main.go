@@ -53,7 +53,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	engine := deploy.NewEngine(db, dock, proxy)
+	engine := deploy.NewEngine(db, dock, proxy, *dataDir)
 	if err := engine.Start(ctx); err != nil {
 		return err
 	}

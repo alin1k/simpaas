@@ -36,7 +36,7 @@ func TestRoutesFollowActiveDeploys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := NewEngine(s, &docker.Docker{}, nil).routes()
+	got, err := NewEngine(s, &docker.Docker{}, nil, dir).routes(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

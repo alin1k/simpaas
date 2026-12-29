@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"path/filepath"
 
 	"simpaas/internal/caddy"
 	"simpaas/internal/docker"
@@ -15,34 +17,58 @@ type Engine struct {
 	store  *store.Store
 	docker *docker.Docker
 	caddy  *caddy.Caddy
+	// logsDir keeps the logs of containers that have been removed.
+	logsDir string
 }
 
-func NewEngine(s *store.Store, d *docker.Docker, c *caddy.Caddy) *Engine {
-	return &Engine{store: s, docker: d, caddy: c}
+func NewEngine(s *store.Store, d *docker.Docker, c *caddy.Caddy, dataDir string) *Engine {
+	return &Engine{store: s, docker: d, caddy: c, logsDir: filepath.Join(dataDir, "logs")}
 }
 
 // Start brings Caddy up, serving the versions the database marks active.
 func (e *Engine) Start(ctx context.Context) error {
-	routes, err := e.routes()
+	routes, err := e.routes(nil)
 	if err != nil {
 		return err
 	}
 	return e.caddy.Start(ctx, routes)
 }
 
-// Run is a placeholder until the deploy flow exists.
+// Run carries out one deploy. An error means the new version isn't live.
 func (e *Engine) Run(ctx context.Context, job *store.Job) error {
-	return errors.New("deploying is not built yet")
+	app, err := e.store.App(job.AppID)
+	if err != nil {
+		return err
+	}
+	if app.Type == "static" {
+		return errors.New("static deploys are not built yet")
+	}
+	return e.deployContainer(ctx, job, app)
 }
 
-// routes turns the addresses in the database into places Caddy can reach.
-func (e *Engine) routes() ([]caddy.Route, error) {
+// note adds to the event log. Failing to write it shouldn't fail a deploy.
+func (e *Engine) note(job *store.Job, level, message string) {
+	if err := e.store.AddEvent(job.AppID, job.DeployID, level, message); err != nil {
+		log.Printf("could not save event %q: %v", message, err)
+	}
+}
+
+func (e *Engine) logPath(app string, deployID int64) string {
+	return filepath.Join(e.logsDir, app, fmt.Sprintf("%d.log", deployID))
+}
+
+// routes turns the addresses in the database into places Caddy can reach. Each
+// app gets its active version, unless versions names another deploy for it.
+func (e *Engine) routes(versions map[string]int64) ([]caddy.Route, error) {
 	saved, err := e.store.Routes()
 	if err != nil {
 		return nil, err
 	}
 	var routes []caddy.Route
 	for _, r := range saved {
+		if version, ok := versions[r.AppName]; ok {
+			r.ActiveDeployID = version
+		}
 		route := caddy.Route{Hostname: r.Hostname, Path: r.Path}
 		switch {
 		case r.ActiveDeployID == 0:
